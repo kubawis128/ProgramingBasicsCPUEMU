@@ -2,13 +2,23 @@
 #include "cpu.h"
 #include "debbuger.h"
 #include "assembler.h"
+#include "framebuffer.h"
 
 #include <string.h>
 #include <ctype.h>
 
-void hexdump(void* ptr, size_t size);
+void hexdump(void *ptr, size_t size);
 
-int main(int argc, char *argv) {
+int main(int argc, char *argv)
+{
+    if (!init_window())
+    {
+        return 1;
+    }
+
+    uint8_t fb[FB_SIZE];
+    uint8_t offset = 0;
+
     printf("Hello World!\n");
     CPU cpu;
     init(&cpu);
@@ -24,48 +34,90 @@ int main(int argc, char *argv) {
         // MOV 0x10020, r5
         0x04, 0x00, 0x01, 0x00, 0x20, 0x05,
         // MOV r5, r6
-        0x05, 0x05, 0x06,
+        0x05,0x05,0x06,
         // MOV $0x48656C6C, 0x10030
-        0x01, 0x48, 0x65, 0x6C, 0x6C, 0x00, 0x01, 0x00, 0x30,
+        0x01,0x48,0x65,0x6C,0x6C,0x00,0x01,0x00,0x30,
         // MOV $0x48656C6C, 0x10030
-        0x01, 0x6F, 0x20, 0x57, 0x6F, 0x00, 0x01, 0x00, 0x34,
+        0x01,0x6F,0x20,0x57,0x6F,0x00,0x01,0x00,0x34,
         // MOV $0x726C6421, 0x10030
-        0x01, 0x72, 0x6C, 0x64, 0x21, 0x00, 0x01, 0x00, 0x38,
+        0x01,0x72,0x6C,0x64,0x21,0x00,0x01,0x00,0x38,
+        // ADD $0x10, 0x1004
+        0x30,0x00,0x00,0x00,0x10,0x00,0x01,0x00,0x04,
+        // SUB $0x01, 0x1004
+        0x40,0x00,0x00,0x00,0x04,0x00,0x01,0x00,0x04,
+        // JNZ 0x000051
+        0x11,0x00,0x00,0x00,0x46,
         // HALT
-        0xF0
+        0xF0,
     };
-    memcpy(cpu.program, smol, sizeof(smol));
+
+    uint8_t fill_out_vram[256] = {
+        // MOV $0xFF, 0x10010
+        0x01, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x01, 0x00, 0x00,
+        // MOV $0xFF, 0x10014
+        0x01, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x01, 0x00, 0x04,
+        // MOV8, $0xAA, 0x2000
+        0x06, 0x00, 0x00,0x02,0x00,0x00,
+        // INT
+        0xE0,
+        // ADD $0x01, 0x0014
+        0x30, 0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x14,
+        // SUB $0x01, 0x1004
+        0x40, 0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x04,
+        // JNZ 0x000012
+        0x11, 0x00,0x00,0x00,0x12,
+        // ADD
+        0x30, 0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x10,
+        // SUB $0x01, 0x1000
+        0x40, 0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x00,
+        // JNZ 0x00009
+        0x11, 0x00,0x00,0x00,0x9,
+        // HALT
+        0xF0,
+    };
+
+    memcpy(cpu.program, fill_out_vram, sizeof(fill_out_vram));
     cpu.registers[4] = 0xCAFEBABE;
     printf("Creted a new CPU\n");
     printf("Ram before\n");
     hexdump(cpu.ram, 64);
-    run(&cpu);
-    printf("Ram after\n");
-    hexdump(cpu.ram, 64);
-    printf("Cpu register 5 after 0x%X\n", cpu.registers[5]);
-    printf("Cpu register 6 after 0x%X\n", cpu.registers[6]);
+    
+    while (poll_events())
+    {
+        while(step(&cpu) != 2){} 
+        blit(cpu.vram);
+    }
     return 0;
 }
 
-void hexdump(void* ptr, size_t size) {
-    if (ptr == NULL || size == 0) {
+void hexdump(void *ptr, size_t size)
+{
+    if (ptr == NULL || size == 0)
+    {
         return;
     }
-    const unsigned char* data = (const unsigned char*)ptr;
-    for (size_t i = 0; i < size; i += 16) {
+    const unsigned char *data = (const unsigned char *)ptr;
+    for (size_t i = 0; i < size; i += 16)
+    {
         printf("%08zx  ", i);
-        for (size_t j = 0; j < 16; j++) {
-            if (i + j < size) {
+        for (size_t j = 0; j < 16; j++)
+        {
+            if (i + j < size)
+            {
                 printf("%02x ", data[i + j]);
-            } else {
+            }
+            else
+            {
                 printf("   ");
             }
-            if (j == 7) {
+            if (j == 7)
+            {
                 printf(" ");
             }
         }
         printf(" |");
-        for (size_t j = 0; j < 16 && (i + j) < size; j++) {
+        for (size_t j = 0; j < 16 && (i + j) < size; j++)
+        {
             unsigned char c = data[i + j];
             printf("%c", isprint(c) ? c : '.');
         }

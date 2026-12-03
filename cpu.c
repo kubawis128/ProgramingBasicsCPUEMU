@@ -132,78 +132,124 @@ void tick(CPU *cpu, int ticks) {
 
 
 int step(CPU *cpu) {
-    DBG printf("[DBG] CPU PC: %d\n", cpu->pc);
+    DBG printf("[DBG] 0x%X: ", cpu->pc);
     switch (fetch(cpu, cpu->pc)) {
         case 0x00:{
-            DBG printf("[DBG] NOP\n");
+            DBG printf("NOP\n");
             tick(cpu, 1);
             break;
         }
         case 0x01:{
-            DBG printf("[DBG] MOV C->M\n");
-            tick(cpu, 1); // Fetch instruction 
+            tick(cpu, 1);  
             uint32_t src = fetch_32(cpu, cpu->pc);
-            DBG printf("[DBG] MOV SRC %X\n", src);
             tick(cpu, 4);
             uint32_t dst = fetch_32(cpu, cpu->pc);
-            DBG printf("[DBG] MOV DST %X\n", dst);
+            DBG printf("MOV $0x%X, 0x%X\n", src, dst);
             tick(cpu, 4);
             write_32(cpu, dst, src);
             break;
         }
         case 0x02:{
-            DBG printf("[DBG] MOV M->M\n");
-            tick(cpu, 1); // Fetch instruction 
-            uint32_t src = fetch_32(cpu, fetch_32(cpu, cpu->pc));
-            DBG printf("[DBG] MOV SRC %X\n", src);
+            tick(cpu, 1);  
+            uint16_t reg1 = fetch_32(cpu, cpu->pc);
+            uint32_t src = fetch_32(cpu, reg1);
             tick(cpu, 4);
             uint32_t dst = fetch_32(cpu, cpu->pc);
-            DBG printf("[DBG] MOV DST %X\n", dst);
+            DBG printf("MOV 0x%X, 0x%X\n", reg1, dst);
             tick(cpu, 4);
             write_32(cpu, dst, src);
             break;
         }
         case 0x03:{
-            DBG printf("[DBG] MOV R->M\n");
-            tick(cpu, 1); // Fetch instruction 
-            uint32_t src = cpu->registers[fetch(cpu, cpu->pc)];
-            DBG printf("[DBG] MOV SRC %X\n", src);
+            tick(cpu, 1);  
+            uint16_t reg1 = fetch(cpu, cpu->pc);
+            uint32_t src = cpu->registers[reg1];
             tick(cpu, 1);
             uint32_t dst = fetch_32(cpu, cpu->pc);
-            DBG printf("[DBG] MOV DST %X\n", dst);
+            DBG printf("MOV r%d, 0x%X\n", reg1, dst);
             tick(cpu, 4);
             write_32(cpu, dst, src);
             break;
         }
         case 0x04:{
-            DBG printf("[DBG] MOV M->R\n");
-            tick(cpu, 1); // Fetch instruction 
+            tick(cpu, 1);
             uint32_t src = fetch_32(cpu,fetch_32(cpu, cpu->pc));
-            DBG printf("[DBG] MOV SRC %X\n", src);
             tick(cpu, 4);
             cpu->registers[fetch(cpu, cpu->pc)] = src;
+            DBG printf("MOV 0x%X, r%d\n", src, fetch(cpu, cpu->pc));
             tick(cpu, 1);
             break;
         }
         case 0x05:{
-            DBG printf("[DBG] MOV R->R\n");
-            tick(cpu, 1); // Fetch instruction 
-            uint32_t src = cpu->registers[fetch(cpu, cpu->pc)];
-            DBG printf("[DBG] MOV SRC %X\n", src);
+            tick(cpu, 1);  
+            uint16_t reg1 = fetch(cpu, cpu->pc);
+            uint32_t src = cpu->registers[reg1];
             tick(cpu, 1);
             cpu->registers[fetch(cpu, cpu->pc)] = src;
+            DBG printf("MOV r%d, r%d\n", reg1, fetch(cpu, cpu->pc));
             tick(cpu, 1);
+            break;
+        }
+        case 0x06:{
+            tick(cpu, 1);  
+            uint8_t src = fetch(cpu, cpu->pc);
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            DBG printf("MOV $0x%X, 0x%X\n", src, dst);
+            tick(cpu, 4);
+            write(cpu, dst, src);
             break;
         }
         case 0x10:{
-            DBG printf("[DBG] JMP absolute\n");
-            tick(cpu, 1); // Fetch instruction 
+            tick(cpu, 1);  
             uint32_t src = fetch_32(cpu, cpu->pc);
+            DBG printf("JMP 0x%X\n", src);
             cpu->pc = src;
             break;
         }
+        case 0x11:{
+            tick(cpu, 1);
+            DBG printf("JNZ 0x%X\n", fetch_32(cpu, cpu->pc));
+            if (!(cpu->ALU_flags & 1)) {
+                uint32_t src = fetch_32(cpu, cpu->pc);
+                cpu->pc = src;
+                break;
+            }
+            tick(cpu, 4); 
+            break;
+        }
+        case 0x30:{
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            DBG printf("ADD $0x%X 0x%X\n", src, dst);
+            tick(cpu, 4);
+            write_32(cpu, dst, fetch_32(cpu, dst) + src);
+            break;
+        }
+        case 0x40:{
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            DBG printf("SUB $0x%X 0x%X\n", src, dst);
+            tick(cpu, 4);
+            if ((fetch_32(cpu, dst) - src) == 0) {
+                cpu->ALU_flags |= 0b0001; // Turn on the zero flag if sub ended up in 0
+            }else {
+                cpu->ALU_flags = cpu->ALU_flags & 0b1110;
+            }
+            write_32(cpu, dst, fetch_32(cpu, dst) - src);
+            break;
+        }
+        case 0xE0:{
+            DBG printf("INT\n");
+            tick(cpu, 1);
+            return 2;
+        }
         case 0xF0:{
-            DBG printf("[DBG] HALT\n");
+            DBG printf("HALT\n");
             return 1;
         }
         default:{

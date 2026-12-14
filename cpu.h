@@ -1,5 +1,4 @@
-#ifndef CPU_H
-#define CPU_H
+#pragma once
 #include <stdint.h>
 
 typedef struct {
@@ -24,5 +23,3 @@ typedef struct {
 void init(CPU *cpu);
 int step(CPU *cpu);
 void run(CPU *cpu);
-
-#endif

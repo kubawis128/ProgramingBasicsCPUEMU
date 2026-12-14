@@ -7,6 +7,8 @@
 #include <string.h>
 #include <ctype.h>
 
+#include <pthread.h>
+
 void hexdump(void *ptr, size_t size);
 
 int main(int argc, char *argv)
@@ -79,12 +81,14 @@ int main(int argc, char *argv)
     memcpy(cpu.program, fill_out_vram, sizeof(fill_out_vram));
     cpu.registers[4] = 0xCAFEBABE;
     printf("Creted a new CPU\n");
-    printf("Ram before\n");
-    hexdump(cpu.ram, 64);
+    printf("vram before\n");
+    hexdump(cpu.vram+256, 64);
     
+    while(step(&cpu) != 1){} 
+    printf("vram after\n");
+    hexdump(cpu.vram+256, 64);
     while (poll_events())
     {
-        while(step(&cpu) != 2){} 
         blit(cpu.vram);
     }
     return 0;

@@ -1,5 +1,4 @@
-#ifndef FRAMEBUFFER_H
-#define FRAMEBUFFER_H
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,6 +23,3 @@ void blit(const uint8_t *framebuffer);
 bool poll_events(void);
 
 void close_window(void);
-
-
-#endif

@@ -3,93 +3,116 @@
 #include "debbuger.h"
 #include "assembler.h"
 #include "framebuffer.h"
+#include "samples.h"
 
 #include <string.h>
 #include <ctype.h>
-
-#include <pthread.h>
+#include <SDL2/SDL.h>
 
 void hexdump(void *ptr, size_t size);
 
-int main(int argc, char *argv)
+static const Sample *find_sample(const char *name)
 {
+    for (size_t i = 0; i < SAMPLE_COUNT; i++)
+    {
+        if (!strcmp(SAMPLES[i].name, name))
+            return &SAMPLES[i];
+    }
+    return NULL;
+}
+
+static void list_samples(void)
+{
+    printf("Available samples (usage: ./out/main [name]):\n  ");
+    for (size_t i = 0; i < SAMPLE_COUNT; i++)
+    {
+        printf("%s ", SAMPLES[i].name);
+    }
+    printf("\n");
+}
+
+/* Copy the program into the ROM area (pc starts at 0) and its optional data blob */
+static void load_sample(CPU *cpu, const Sample *s)
+{
+    memcpy(cpu->program, s->code, s->code_len);
+    if (s->data)
+    {
+        memcpy(cpu->program + s->data_addr, s->data, s->data_len);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    const Sample *sample = &SAMPLES[DEFAULT_SAMPLE];
+    if (argc > 1)
+    {
+        if (!strcmp(argv[1], "list"))
+        {
+            list_samples();
+            return 0;
+        }
+        sample = find_sample(argv[1]);
+        if (!sample)
+        {
+            fprintf(stderr, "Unknown sample '%s'\n", argv[1]);
+            list_samples();
+            return 1;
+        }
+    }
+    printf("Running sample: %s\n", sample->name);
+
     if (!init_window())
     {
         return 1;
     }
 
-    uint8_t fb[FB_SIZE];
-    uint8_t offset = 0;
-
-    printf("Hello World!\n");
     CPU cpu;
     init(&cpu);
-    uint8_t smol[256] = {
-        // NOP
-        0x00,
-        // MOV $0xFFFFFFFF, 0x10000
-        0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01, 0x00, 0x00,
-        // MOV 0x10000, 0x10010
-        0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x10,
-        // MOV r4, 0x10020
-        0x03, 0x04, 0x00, 0x01, 0x00, 0x20,
-        // MOV 0x10020, r5
-        0x04, 0x00, 0x01, 0x00, 0x20, 0x05,
-        // MOV r5, r6
-        0x05,0x05,0x06,
-        // MOV $0x48656C6C, 0x10030
-        0x01,0x48,0x65,0x6C,0x6C,0x00,0x01,0x00,0x30,
-        // MOV $0x48656C6C, 0x10030
-        0x01,0x6F,0x20,0x57,0x6F,0x00,0x01,0x00,0x34,
-        // MOV $0x726C6421, 0x10030
-        0x01,0x72,0x6C,0x64,0x21,0x00,0x01,0x00,0x38,
-        // ADD $0x10, 0x1004
-        0x30,0x00,0x00,0x00,0x10,0x00,0x01,0x00,0x04,
-        // SUB $0x01, 0x1004
-        0x40,0x00,0x00,0x00,0x04,0x00,0x01,0x00,0x04,
-        // JNZ 0x000051
-        0x11,0x00,0x00,0x00,0x46,
-        // HALT
-        0xF0,
-    };
+    load_sample(&cpu, sample);
+    printf("Loaded %zu bytes of code", sample->code_len);
+    if (sample->data)
+    {
+        printf(" + %zu bytes of data at 0x%X", sample->data_len, sample->data_addr);
+    }
+    printf("\n");
 
-    uint8_t fill_out_vram[256] = {
-        // MOV $0xFF, 0x10010
-        0x01, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x01, 0x00, 0x00,
-        // MOV $0xFF, 0x10014
-        0x01, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x01, 0x00, 0x04,
-        // MOV8, $0xAA, 0x2000
-        0x06, 0x00, 0x00,0x02,0x00,0x00,
-        // INT
-        0xE0,
-        // ADD $0x01, 0x0014
-        0x30, 0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x14,
-        // SUB $0x01, 0x1004
-        0x40, 0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x04,
-        // JNZ 0x000012
-        0x11, 0x00,0x00,0x00,0x12,
-        // ADD
-        0x30, 0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x10,
-        // SUB $0x01, 0x1000
-        0x40, 0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x00,
-        // JNZ 0x00009
-        0x11, 0x00,0x00,0x00,0x9,
-        // HALT
-        0xF0,
-    };
+    /* INT (step() == 2) blits the framebuffer, so the animation updates live */
+    for (;;)
+    {
+        int ret;
+        while ((ret = step(&cpu)) != 1)
+        {
+            if (ret == 2)
+            {
+                blit(cpu.vram);
+                if (sample->frame_ms)
+                {
+                    SDL_Delay(sample->frame_ms);
+                }
+                if (!poll_events())
+                {
+                    printf("Interrupted by the user\n");
+                    return 0;
+                }
+            }
+        }
 
-    memcpy(cpu.program, fill_out_vram, sizeof(fill_out_vram));
-    cpu.registers[4] = 0xCAFEBABE;
-    printf("Creted a new CPU\n");
-    printf("vram before\n");
-    hexdump(cpu.vram+256, 64);
-    
-    while(step(&cpu) != 1){} 
-    printf("vram after\n");
-    hexdump(cpu.vram+256, 64);
+        if (!sample->loop)
+        {
+            break;
+        }
+
+        /* Animated sample finished its frame counter: replay forever.
+         * Re-init also resets the self-modified immediates to their originals. */
+        init(&cpu);
+        load_sample(&cpu, sample);
+    }
+
+    /* Static program finished, keep the last frame on screen until ESC */
+    blit(cpu.vram);
     while (poll_events())
     {
-        blit(cpu.vram);
+        SDL_Delay(16);
     }
     return 0;
 }

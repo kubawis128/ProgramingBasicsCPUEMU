@@ -14,9 +14,9 @@ typedef struct {
     // 4-14 - General purpose
     // 15 - Stack pointer
     uint32_t registers[16];
-    uint8_t program[0xFFFF]; // 65kb ROM (technicznie można tu zapisywać)
-    uint8_t ram[0xFFFF]; // 65kb of RAM
-    uint8_t vram[0xFFFF]; // 65kb of VRAM - FB
+    uint8_t program[0x10000]; // 64kb ROM (technicznie można tu zapisywać - self modifying code)
+    uint8_t ram[0x10000]; // 64kb of RAM
+    uint8_t vram[0x10000]; // 64kb of VRAM - FB (255x255 used)
 } CPU;
 
 

@@ -82,6 +82,21 @@ static void alu_flags(CPU *cpu, uint32_t dst, uint32_t src, int is_sub, int eigh
     cpu->ALU_flags = flags;
 }
 
+/* Flags for logical (AND/OR/XOR/NOT) results: Z and N only, C and V cleared. */
+static void logic_flags(CPU *cpu, uint32_t res) {
+    cpu->ALU_flags = (res == 0 ? 0x1 : 0) | (res & 0x80000000u ? 0x2 : 0);
+}
+
+/* Flags for a 64 bit multiply: Z/N from the low half that is stored,
+ * C and V set when the product does not fit in 32 bits (overflow). */
+static void mul_flags(CPU *cpu, uint64_t res) {
+    uint32_t lo = (uint32_t)res;
+    uint8_t flags = (lo == 0 ? 0x1 : 0) | (lo & 0x80000000u ? 0x2 : 0);
+    if (res >> 32)
+        flags |= 0xC; /* C and V: high half of the product is not zero */
+    cpu->ALU_flags = flags;
+}
+
 int step(CPU *cpu) {
     DBG printf("[DBG] 0x%X: ", cpu->pc);
     switch (fetch(cpu, cpu->pc)) {
@@ -202,6 +217,72 @@ int step(CPU *cpu) {
             uint32_t target = fetch_32(cpu, cpu->pc);
             DBG printf("JNZ 0x%X\n", target);
             if (!(cpu->ALU_flags & 1)) {
+                cpu->pc = target;
+                break;
+            }
+            tick(cpu, 4);
+            break;
+        }
+        case 0x12: { /* JZ addr32 - jump when the zero flag is set */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            DBG printf("JZ 0x%X\n", target);
+            if (cpu->ALU_flags & 1) {
+                cpu->pc = target;
+                break;
+            }
+            tick(cpu, 4);
+            break;
+        }
+        case 0x13: { /* JC addr32 - jump when the carry/borrow flag is set */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            DBG printf("JC 0x%X\n", target);
+            if (cpu->ALU_flags & 4) {
+                cpu->pc = target;
+                break;
+            }
+            tick(cpu, 4);
+            break;
+        }
+        case 0x14: { /* JNC addr32 - jump when the carry/borrow flag is clear */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            DBG printf("JNC 0x%X\n", target);
+            if (!(cpu->ALU_flags & 4)) {
+                cpu->pc = target;
+                break;
+            }
+            tick(cpu, 4);
+            break;
+        }
+        case 0x15: { /* JN addr32 - jump when the negative flag is set */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            DBG printf("JN 0x%X\n", target);
+            if (cpu->ALU_flags & 2) {
+                cpu->pc = target;
+                break;
+            }
+            tick(cpu, 4);
+            break;
+        }
+        case 0x16: { /* JL addr32 - jump when CMP showed signed src < dst (N != V) */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            DBG printf("JL 0x%X\n", target);
+            if ((cpu->ALU_flags & 0xA) == 0x8 || (cpu->ALU_flags & 0xA) == 0x2) {
+                cpu->pc = target;
+                break;
+            }
+            tick(cpu, 4);
+            break;
+        }
+        case 0x17: { /* JGE addr32 - jump when CMP showed signed src >= dst (N == V) */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            DBG printf("JGE 0x%X\n", target);
+            if ((cpu->ALU_flags & 0xA) == 0x0 || (cpu->ALU_flags & 0xA) == 0xA) {
                 cpu->pc = target;
                 break;
             }
@@ -456,9 +537,432 @@ int step(CPU *cpu) {
             cpu->registers[dst] = (uint8_t)(value - cpu->registers[src]);
             break;
         }
+        case 0x50: { /* CMP $imm32, [addr32] - flags for [dst] - imm, no writeback */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("CMP $0x%X, 0x%X\n", src, dst);
+            alu_flags(cpu, fetch_32(cpu, dst), src, 1, 0);
+            break;
+        }
+        case 0x51: { /* CMP [addr32], [addr32] - flags for [dst] - [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("CMP 0x%X, 0x%X\n", src, dst);
+            alu_flags(cpu, fetch_32(cpu, dst), fetch_32(cpu, src), 1, 0);
+            break;
+        }
+        case 0x52: { /* CMP rA, [addr32] - flags for [dst] - rA */
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("CMP r%d, 0x%X\n", reg1, dst);
+            alu_flags(cpu, fetch_32(cpu, dst), cpu->registers[reg1], 1, 0);
+            break;
+        }
+        case 0x53: { /* CMP [addr32], rA - flags for rA - [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("CMP 0x%X, r%d\n", src, reg1);
+            alu_flags(cpu, cpu->registers[reg1], fetch_32(cpu, src), 1, 0);
+            break;
+        }
+        case 0x54: { /* CMP rA, rB - flags for rB - rA */
+            tick(cpu, 1);
+            uint8_t src = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint8_t dst = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("CMP r%d, r%d\n", src, dst);
+            alu_flags(cpu, cpu->registers[dst], cpu->registers[src], 1, 0);
+            break;
+        }
+        case 0x60: { /* AND $imm32, [addr32] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("AND $0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) & src;
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x61: { /* AND [addr32], [addr32] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("AND 0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) & fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x62: { /* AND rA, [addr32] - [dst] &= rA */
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("AND r%d, 0x%X\n", reg1, dst);
+            uint32_t res = fetch_32(cpu, dst) & cpu->registers[reg1];
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x63: { /* AND [addr32], rA - rA &= [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("AND 0x%X, r%d\n", src, reg1);
+            uint32_t res = cpu->registers[reg1] & fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            cpu->registers[reg1] = res;
+            break;
+        }
+        case 0x64: { /* AND rA, rB - rB &= rA */
+            tick(cpu, 1);
+            uint8_t src = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint8_t dst = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("AND r%d, r%d\n", src, dst);
+            uint32_t res = cpu->registers[dst] & cpu->registers[src];
+            logic_flags(cpu, res);
+            cpu->registers[dst] = res;
+            break;
+        }
+        case 0x70: { /* OR $imm32, [addr32] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("OR $0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) | src;
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x71: { /* OR [addr32], [addr32] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("OR 0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) | fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x72: { /* OR rA, [addr32] - [dst] |= rA */
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("OR r%d, 0x%X\n", reg1, dst);
+            uint32_t res = fetch_32(cpu, dst) | cpu->registers[reg1];
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x73: { /* OR [addr32], rA - rA |= [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("OR 0x%X, r%d\n", src, reg1);
+            uint32_t res = cpu->registers[reg1] | fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            cpu->registers[reg1] = res;
+            break;
+        }
+        case 0x74: { /* OR rA, rB - rB |= rA */
+            tick(cpu, 1);
+            uint8_t src = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint8_t dst = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("OR r%d, r%d\n", src, dst);
+            uint32_t res = cpu->registers[dst] | cpu->registers[src];
+            logic_flags(cpu, res);
+            cpu->registers[dst] = res;
+            break;
+        }
+        case 0x80: { /* XOR $imm32, [addr32] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("XOR $0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) ^ src;
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x81: { /* XOR [addr32], [addr32] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("XOR 0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) ^ fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x82: { /* XOR rA, [addr32] - [dst] ^= rA */
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("XOR r%d, 0x%X\n", reg1, dst);
+            uint32_t res = fetch_32(cpu, dst) ^ cpu->registers[reg1];
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x83: { /* XOR [addr32], rA - rA ^= [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("XOR 0x%X, r%d\n", src, reg1);
+            uint32_t res = cpu->registers[reg1] ^ fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            cpu->registers[reg1] = res;
+            break;
+        }
+        case 0x84: { /* XOR rA, rB - rB ^= rA */
+            tick(cpu, 1);
+            uint8_t src = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint8_t dst = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("XOR r%d, r%d\n", src, dst);
+            uint32_t res = cpu->registers[dst] ^ cpu->registers[src];
+            logic_flags(cpu, res);
+            cpu->registers[dst] = res;
+            break;
+        }
+        case 0x90: { /* NOT $imm32, [addr32] - [dst] &= ~imm (AND with complement) */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("NOT $0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) & ~src;
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x91: { /* NOT [addr32], [addr32] - [dst] &= ~[src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("NOT 0x%X, 0x%X\n", src, dst);
+            uint32_t res = fetch_32(cpu, dst) & ~fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x92: { /* NOT rA, [addr32] - [dst] &= ~rA */
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("NOT r%d, 0x%X\n", reg1, dst);
+            uint32_t res = fetch_32(cpu, dst) & ~cpu->registers[reg1];
+            logic_flags(cpu, res);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0x93: { /* NOT [addr32], rA - rA &= ~[src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("NOT 0x%X, r%d\n", src, reg1);
+            uint32_t res = cpu->registers[reg1] & ~fetch_32(cpu, src);
+            logic_flags(cpu, res);
+            cpu->registers[reg1] = res;
+            break;
+        }
+        case 0x94: { /* NOT rA, rB - rB &= ~rA */
+            tick(cpu, 1);
+            uint8_t src = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint8_t dst = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("NOT r%d, r%d\n", src, dst);
+            uint32_t res = cpu->registers[dst] & ~cpu->registers[src];
+            logic_flags(cpu, res);
+            cpu->registers[dst] = res;
+            break;
+        }
+        case 0xA0: { /* SHL $imm8, [addr32] - logical shift left, C = last bit out */
+            tick(cpu, 1);
+            uint8_t n = fetch(cpu, cpu->pc) & 0x1F;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("SHL $%d, 0x%X\n", n, dst);
+            uint32_t value = fetch_32(cpu, dst);
+            uint32_t res = value << n;
+            cpu->ALU_flags = (res == 0 ? 0x1 : 0) | (res & 0x80000000u ? 0x2 : 0) |
+                             (n && ((value >> (32 - n)) & 1) ? 0x4 : 0);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0xA1: { /* SHL $imm8, rA */
+            tick(cpu, 1);
+            uint8_t n = fetch(cpu, cpu->pc) & 0x1F;
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("SHL $%d, r%d\n", n, reg1);
+            uint32_t value = cpu->registers[reg1];
+            uint32_t res = value << n;
+            cpu->ALU_flags = (res == 0 ? 0x1 : 0) | (res & 0x80000000u ? 0x2 : 0) |
+                             (n && ((value >> (32 - n)) & 1) ? 0x4 : 0);
+            cpu->registers[reg1] = res;
+            break;
+        }
+        case 0xA2: { /* SHR $imm8, [addr32] - logical shift right, C = last bit out */
+            tick(cpu, 1);
+            uint8_t n = fetch(cpu, cpu->pc) & 0x1F;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("SHR $%d, 0x%X\n", n, dst);
+            uint32_t value = fetch_32(cpu, dst);
+            uint32_t res = value >> n;
+            cpu->ALU_flags = (res == 0 ? 0x1 : 0) | (res & 0x80000000u ? 0x2 : 0) |
+                             (n && ((value >> (n - 1)) & 1) ? 0x4 : 0);
+            write_32(cpu, dst, res);
+            break;
+        }
+        case 0xA3: { /* SHR $imm8, rA */
+            tick(cpu, 1);
+            uint8_t n = fetch(cpu, cpu->pc) & 0x1F;
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("SHR $%d, r%d\n", n, reg1);
+            uint32_t value = cpu->registers[reg1];
+            uint32_t res = value >> n;
+            cpu->ALU_flags = (res == 0 ? 0x1 : 0) | (res & 0x80000000u ? 0x2 : 0) |
+                             (n && ((value >> (n - 1)) & 1) ? 0x4 : 0);
+            cpu->registers[reg1] = res;
+            break;
+        }
+        case 0xB0: { /* MUL $imm32, [addr32] - [dst] *= imm, low 32 bits, flags from 64 bit product */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("MUL $0x%X, 0x%X\n", src, dst);
+            uint64_t res = (uint64_t)fetch_32(cpu, dst) * src;
+            mul_flags(cpu, res);
+            write_32(cpu, dst, (uint32_t)res);
+            break;
+        }
+        case 0xB1: { /* MUL [addr32], [addr32] - [dst] *= [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("MUL 0x%X, 0x%X\n", src, dst);
+            uint64_t res = (uint64_t)fetch_32(cpu, dst) * fetch_32(cpu, src);
+            mul_flags(cpu, res);
+            write_32(cpu, dst, (uint32_t)res);
+            break;
+        }
+        case 0xB2: { /* MUL rA, [addr32] - [dst] *= rA */
+            tick(cpu, 1);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            uint32_t dst = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("MUL r%d, 0x%X\n", reg1, dst);
+            uint64_t res = (uint64_t)fetch_32(cpu, dst) * cpu->registers[reg1];
+            mul_flags(cpu, res);
+            write_32(cpu, dst, (uint32_t)res);
+            break;
+        }
+        case 0xB3: { /* MUL [addr32], rA - rA *= [src] */
+            tick(cpu, 1);
+            uint32_t src = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            uint8_t reg1 = fetch(cpu, cpu->pc) & 0xF;
+            tick(cpu, 1);
+            DBG printf("MUL 0x%X, r%d\n", src, reg1);
+            uint64_t res = (uint64_t)cpu->registers[reg1] * fetch_32(cpu, src);
+            mul_flags(cpu, res);
+            cpu->registers[reg1] = (uint32_t)res;
+            break;
+        }
+        case 0xC0: { /* CALL addr32 - push the return address to the stack at r15 and jump.
+                      * r15 must be initialized by the program (e.g. MOV $0x20000, 15
+                      * is illegal - use a RAM cell and MOV [cell], r15); it grows down. */
+            tick(cpu, 1);
+            uint32_t target = fetch_32(cpu, cpu->pc);
+            tick(cpu, 4);
+            DBG printf("CALL 0x%X\n", target);
+            uint32_t sp = cpu->registers[15] - 4;
+            cpu->registers[15] = sp;
+            write_32(cpu, sp, cpu->pc); /* pc already points past the 5 byte CALL */
+            cpu->pc = target;
+            break;
+        }
+        case 0xC1: { /* RET - pop the return address the CALL left at [r15] */
+            tick(cpu, 1);
+            DBG printf("RET\n");
+            uint32_t sp = cpu->registers[15];
+            cpu->pc = fetch_32(cpu, sp);
+            cpu->registers[15] = sp + 4;
+            break;
+        }
         case 0xE0: { /* INT - blit the framebuffer to the screen */
             DBG printf("INT\n");
             tick(cpu, 1);
+            return 2;
+        }
+        case 0xE1: { /* INT $imm8 - reserved operand, consumed and ignored for now */
+            tick(cpu, 1);
+            uint8_t num = fetch(cpu, cpu->pc);
+            tick(cpu, 1);
+            DBG printf("INT 0x%X\n", num);
+            (void)num;
             return 2;
         }
         case 0xF0: { /* HALT */

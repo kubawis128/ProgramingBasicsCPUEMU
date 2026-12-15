@@ -27,7 +27,8 @@ OPS = {
     "MOV_M2R": [U32, U8], "MOV_R2R": [U8, U8],
     "MOV8_IMM": [U8, U32], "MOV8_M2M": [U32, U32], "MOV8_R2M": [U8, U32],
     "MOV8_M2R": [U32, U8], "MOV8_R2R": [U8, U8],
-    "JMP": [U32], "JNZ": [U32],
+    "JMP": [U32], "JNZ": [U32], "JZ": [U32], "JC": [U32], "JNC": [U32],
+    "JN": [U32], "JL": [U32], "JGE": [U32],
     "ADD_IMM": [U32, U32], "ADD_M2M": [U32, U32], "ADD_R2M": [U8, U32],
     "ADD_M2R": [U32, U8], "ADD_R2R": [U8, U8],
     "ADD8_IMM": [U8, U32], "ADD8_M2M": [U32, U32], "ADD8_R2M": [U8, U32],
@@ -36,7 +37,20 @@ OPS = {
     "SUB_M2R": [U32, U8], "SUB_R2R": [U8, U8],
     "SUB8_IMM": [U8, U32], "SUB8_M2M": [U32, U32], "SUB8_R2M": [U8, U32],
     "SUB8_M2R": [U32, U8], "SUB8_R2R": [U8, U8],
-    "INT_": [], "HALT_": [],
+    "CMP_IMM": [U32, U32], "CMP_M2M": [U32, U32], "CMP_R2M": [U8, U32],
+    "CMP_M2R": [U32, U8], "CMP_R2R": [U8, U8],
+    "AND_IMM": [U32, U32], "AND_M2M": [U32, U32], "AND_R2M": [U8, U32],
+    "AND_M2R": [U32, U8], "AND_R2R": [U8, U8],
+    "OR_IMM": [U32, U32], "OR_M2M": [U32, U32], "OR_R2M": [U8, U32],
+    "OR_M2R": [U32, U8], "OR_R2R": [U8, U8],
+    "XOR_IMM": [U32, U32], "XOR_M2M": [U32, U32], "XOR_R2M": [U8, U32],
+    "XOR_M2R": [U32, U8], "XOR_R2R": [U8, U8],
+    "NOT_IMM": [U32, U32], "NOT_M2M": [U32, U32], "NOT_R2M": [U8, U32],
+    "NOT_M2R": [U32, U8], "NOT_R2R": [U8, U8],
+    "SHL_IMM": [U8, U32], "SHL_R": [U8, U8], "SHR_IMM": [U8, U32], "SHR_R": [U8, U8],
+    "MUL_IMM": [U32, U32], "MUL_M2M": [U32, U32], "MUL_R2M": [U8, U32], "MUL_M2R": [U32, U8],
+    "CALL": [U32], "RET_": [],
+    "INT_": [], "INT8": [U8], "HALT_": [],
 }
 
 
@@ -212,32 +226,40 @@ def program_bouncy():
     a.emit("SUB_IMM", 1, 0x1003C)
     a.emit("JNZ", "b_row")
     a.emit("INT_")
-    a.comment("--- x += dx; flip dx at 0 or 230 ---")
+    a.comment("--- x += dx; CMP/JNC range checks flip dx at either wall (and clamp) ---")
     a.emit("ADD_M2M", 0x10008, 0x10000)
-    a.emit("MOV_M2M", 0x10000, 0x1002C)
-    a.emit("SUB_IMM", 230, 0x1002C)
-    a.emit("JNZ", "b_x0")
-    a.emit("JMP", "b_flipx")
-    a.label("b_x0")
-    a.emit("MOV_M2M", 0x10000, 0x1002C)
-    a.emit("SUB_IMM", 0, 0x1002C, cmt="Z set when x == 0")
-    a.emit("JNZ", "b_afterx")
+    a.emit("CMP_IMM", 230, 0x10000, cmt="flags for x - 230")
+    a.emit("JNC", "b_flipx", cmt="x >= 230 (unsigned, no borrow) -> flip")
+    a.emit("CMP_IMM", 0, 0x10000, cmt="flags for x - 0")
+    a.emit("JZ", "b_flipx", cmt="x == 0 -> flip")
+    a.emit("JMP", "b_afterx")
     a.label("b_flipx")
+    a.emit("CMP_IMM", 230, 0x10000)
+    a.emit("JNC", "b_clampx_hi")
+    a.emit("MOV_IMM", 0, 0x10000, cmt="left wall: clamp x to 0")
+    a.emit("JMP", "b_negx")
+    a.label("b_clampx_hi")
+    a.emit("MOV_IMM", 230, 0x10000, cmt="right wall: clamp x to 230")
+    a.label("b_negx")
     a.emit("MOV_M2M", 0x10034, 0x10030)
     a.emit("SUB_M2M", 0x10008, 0x10030, cmt="neg = 0 - dx")
     a.emit("MOV_M2M", 0x10030, 0x10008)
     a.label("b_afterx")
-    a.comment("--- y += dy; flip dy at 0 or 228 ---")
+    a.comment("--- y += dy; same CMP pattern at 0 / 228 ---")
     a.emit("ADD_M2M", 0x1000C, 0x10004)
-    a.emit("MOV_M2M", 0x10004, 0x1002C)
-    a.emit("SUB_IMM", 228, 0x1002C)
-    a.emit("JNZ", "b_y0")
-    a.emit("JMP", "b_flipy")
-    a.label("b_y0")
-    a.emit("MOV_M2M", 0x10004, 0x1002C)
-    a.emit("SUB_IMM", 0, 0x1002C)
-    a.emit("JNZ", "b_aftery")
+    a.emit("CMP_IMM", 228, 0x10004, cmt="flags for y - 228")
+    a.emit("JNC", "b_flipy", cmt="y >= 228 -> flip")
+    a.emit("CMP_IMM", 0, 0x10004)
+    a.emit("JZ", "b_flipy", cmt="y == 0 -> flip")
+    a.emit("JMP", "b_aftery")
     a.label("b_flipy")
+    a.emit("CMP_IMM", 228, 0x10004)
+    a.emit("JNC", "b_clampy_hi")
+    a.emit("MOV_IMM", 0, 0x10004, cmt="top wall: clamp y to 0")
+    a.emit("JMP", "b_negy")
+    a.label("b_clampy_hi")
+    a.emit("MOV_IMM", 228, 0x10004, cmt="bottom wall: clamp y to 228")
+    a.label("b_negy")
     a.emit("MOV_M2M", 0x10034, 0x10030)
     a.emit("SUB_M2M", 0x1000C, 0x10030, cmt="neg = 0 - dy")
     a.emit("MOV_M2M", 0x10030, 0x1000C)
@@ -479,9 +501,261 @@ def program_wave():
     return a
 
 
+    a.emit("ADD_IMM", 4, 0x10208, cmt="advance the wave table by one frame")
+    a.emit("SUB_IMM", 1, 0x10218)
+    a.emit("JNZ", "w_frame")
+    a.emit("HALT_")
+    return a
+
+
+# ---------------------------------------------------------------------------
+# swirl: plasma computed at RUNTIME with MUL/SHL/SHR/AND/OR
+# ---------------------------------------------------------------------------
+
+SW_BX = 0x10300    # block column counter 0..126 (last block handled separately)
+SW_BY = 0x10304    # block row counter 0..127
+SW_U = 0x10308     # u = 2*bx - 128, then u*u + u*v + v*v + t - (t>>2)
+SW_V = 0x1030C     # scratch: v = 2*by - 128, then v*v
+SW_PROD = 0x10320  # scratch: u*v
+SW_Q = 0x10324     # scratch: t >> 2 (recomputed once per frame)
+SW_M128 = 0x10328  # constant -128 (0xFFFFFF80; no SUB $imm, rA exists)
+SW_T = 0x10310     # animation phase (wraps at 2^32)
+SW_ROW = 0x10314   # VRAM address of the top row of the current block row
+SW_ACC = 0x10318   # scratch: VRAM address of the current block
+SW_SPC = 0x1031C   # RAM cell holding the initial stack pointer for r15
+SW_STACK = 0x11800 # stack bottom (grows down; RAM ends at 0x1FFFF)
+
+
+def program_swirl():
+    a = Asm()
+    a.comment("swirl: a plasma painted from ARITHMETIC, not from a lookup table.")
+    a.comment("Each 2x2 pixel block gets")
+    a.comment("    u = 2*bx - 128, v = 2*by - 128,")
+    a.comment("    color = (u*u + u*v + v*v + t - (t>>2)) >> 4 & 0x1F | 0x20")
+    a.comment("computed live with the new instructions: SHL for the 2x, MUL for the")
+    a.comment("squares and the cross term (low half of the 64-bit result; u and v")
+    a.comment("may be negative, but the low 32 bits of (u mod 2^32)^2 are the low")
+    a.comment("32 bits of the true u^2, so the formula survives unsigned MUL),")
+    a.comment("SHR/AND/OR for the palette fold. The color stage is a real subroutine")
+    a.comment("called with CALL/RET and shared between the 127 normal blocks and the")
+    a.comment("one-column tail block.")
+    a.comment("The phase is ADDED, never multiplied into the pattern: u^2+uv+v^2")
+    a.comment("is a family of concentric tilted ellipses, and t (outward) and")
+    a.comment("t>>2 (slower, inward) make two ring systems interfere. Every frame")
+    a.comment("adds less than one 16th of a palette slot, so blocks never jump -")
+    a.comment("the animation drifts smoothly instead of reshuffling every frame.")
+    a.comment("Runs forever: the frame loop has no HALT, t is a free-running counter.")
+    a.comment("RAM cells: 0x10300 bx, 0x10304 by, 0x10308 u/accum, 0x1030C v,")
+    a.comment("0x10310 t, 0x10314 block-row VRAM base, 0x10318 scratch address,")
+    a.comment("0x1031C initial r15 (stack at 0x11800), 0x10320 u*v, 0x10324 t>>2,")
+    a.comment("0x10328 constant -128")
+    a.emit("MOV_IMM", 0, SW_T, cmt="t = 0")
+    a.emit("MOV_IMM", 0xFFFFFF80, SW_M128, cmt="const -128 for centering u,v")
+    a.emit("MOV_IMM", SW_STACK, SW_SPC, cmt="no MOV $imm, rA exists, so r15 (stack")
+    a.emit("MOV_M2R", SW_SPC, 15, cmt="pointer) is initialized through a RAM cell")
+    a.label("sw_frame")
+    a.emit("MOV_M2M", SW_T, SW_Q)
+    a.emit("SHR_IMM", 2, SW_Q, cmt="Q = t >> 2: the slower, counter-rotating phase")
+    a.emit("MOV_IMM", VRAM, SW_ROW, cmt="first block row starts at VRAM row 0")
+    a.label("sw_row")
+    a.emit("MOV_IMM", 0, SW_BX, cmt="bx restarts on every block row")
+    a.label("sw_block")
+    a.emit("CALL", "sw_color", cmt="compute palette index of (bx, by) into r0")
+    a.emit("MOV_M2R", SW_BX, 1, cmt="r1 = 2*bx: address of this block inside the row")
+    a.emit("SHL_R", 1, 1)
+    a.emit("MOV_M2M", SW_ROW, SW_ACC)
+    a.emit("ADD_R2M", 1, SW_ACC, cmt="ACC = block pixel address (top left)")
+    a.comment("--- four stores, each with its immediate seeded right before")
+    a.comment("it runs: the seed MOV writes the store's own destination operand ---")
+    a.emit("MOV_M2M", SW_ACC, "sw_s0+2", cmt="seed store 1 = ACC")
+    a.label("sw_s0")
+    a.emit("MOV8_R2M", 0, 0, cmt="store top-left")
+    a.emit("MOV_M2M", SW_ACC, "sw_s1+2")
+    a.emit("ADD_IMM", 1, "sw_s1+2", cmt="seed store 2 = ACC+1")
+    a.label("sw_s1")
+    a.emit("MOV8_R2M", 0, 0, cmt="store top-right")
+    a.emit("MOV_M2M", SW_ACC, "sw_s2+2")
+    a.emit("ADD_IMM", 255, "sw_s2+2", cmt="seed store 3 = ACC+255 (next row, pitch)")
+    a.label("sw_s2")
+    a.emit("MOV8_R2M", 0, 0, cmt="store bottom-left")
+    a.emit("MOV_M2M", SW_ACC, "sw_s3+2")
+    a.emit("ADD_IMM", 256, "sw_s3+2", cmt="seed store 4 = ACC+256")
+    a.label("sw_s3")
+    a.emit("MOV8_R2M", 0, 0, cmt="store bottom-right")
+    a.emit("ADD_IMM", 1, SW_BX)
+    a.emit("CMP_IMM", 127, SW_BX, cmt="columns 0..253 done; column 254 is the tail")
+    a.emit("JNZ", "sw_block")
+    a.comment("--- last column: blocks at x=254 are 1 pixel wide ---")
+    a.emit("MOV_IMM", 127, SW_BX)
+    a.emit("CALL", "sw_color")
+    a.emit("MOV_M2M", SW_ROW, "sw_t0+2")
+    a.emit("ADD_IMM", 254, "sw_t0+2", cmt="seed tail store 1 = (254, 2*by)")
+    a.label("sw_t0")
+    a.emit("MOV8_R2M", 0, 0)
+    a.emit("MOV_M2M", SW_ROW, "sw_t1+2")
+    a.emit("ADD_IMM", 509, "sw_t1+2", cmt="seed tail store 2 = (254, 2*by+1)")
+    a.label("sw_t1")
+    a.emit("MOV8_R2M", 0, 0)
+    a.emit("ADD_IMM", 510, SW_ROW, cmt="two VRAM rows down")
+    a.emit("ADD_IMM", 1, SW_BY)
+    a.emit("CMP_IMM", 128, SW_BY)
+    a.emit("JNZ", "sw_row")
+    a.emit("MOV_IMM", 0, SW_BY)
+    a.emit("ADD_IMM", 1, SW_T, cmt="advance phase")
+    a.emit("INT_")
+    a.emit("JMP", "sw_frame", cmt="endless frame loop (no HALT)")
+    a.comment("--- subroutine: palette index of block (bx, by) -> r0 ---")
+    a.label("sw_color")
+    a.emit("MOV_M2R", SW_BX, 0, cmt="r0 = u = 2*bx - 128")
+    a.emit("SHL_R", 1, 0)
+    a.emit("ADD_M2R", SW_M128, 0)
+    a.emit("MOV_R2M", 0, SW_U)
+    a.emit("MOV_M2R", SW_BY, 0, cmt="r0 = v = 2*by - 128")
+    a.emit("SHL_R", 1, 0)
+    a.emit("ADD_M2R", SW_M128, 0)
+    a.emit("MOV_R2M", 0, SW_V)
+    a.emit("MOV_M2M", SW_U, SW_PROD)
+    a.emit("MUL_M2M", SW_V, SW_PROD, cmt="prod = u*v (unsigned wrap is harmless)")
+    a.emit("MUL_M2M", SW_U, SW_U, cmt="u*u")
+    a.emit("MUL_M2M", SW_V, SW_V, cmt="v*v")
+    a.emit("ADD_M2M", SW_V, SW_U)
+    a.emit("ADD_M2M", SW_PROD, SW_U, cmt="u*u + u*v + v*v (concentric ellipses)")
+    a.emit("ADD_M2M", SW_T, SW_U)
+    a.emit("SUB_M2M", SW_Q, SW_U, cmt="+ t - (t>>2): two drifting ring systems")
+    a.emit("SHR_IMM", 4, SW_U)
+    a.emit("AND_IMM", 0x1F, SW_U, cmt="fold into 32 palette slots")
+    a.emit("OR_IMM", 0x20, SW_U, cmt="shift into the full-saturation VGA hues")
+    a.emit("MOV8_M2R", SW_U + 3, 0, cmt="r0 = palette byte")
+    a.emit("RET_")
+    return a
+
+
+# ---------------------------------------------------------------------------
+# stars: wrapping starfield driving a CALL/RET subroutine per star
+# ---------------------------------------------------------------------------
+
+ST_TABLE = 0x04800  # 64 star records (x, y, speed, hue) in the program image
+ST_COUNT = 64
+ST_X = 0x10340      # active star cells in RAM
+ST_Y = 0x10344
+ST_SP = 0x10348
+ST_COL = 0x1034C
+ST_ZERO = 0x10350   # constant 0 (erasing pixel)
+ST_T = 0x10354      # frame counter
+ST_DIR = 0x10358    # global direction flip: *= 0xFFFFFFFF every 256 frames
+ST_SHIFT = 0x1035C  # per-frame hue rotation (t >> 4) & 0x1F
+ST_SCR = 0x10360    # scratch
+ST_CNT = 0x10364    # star loop counter
+ST_ACC = 0x10368    # scratch VRAM address
+ST_SPC = 0x1036C    # RAM cell holding the initial stack pointer for r15
+ST_STACK = 0x11800  # stack bottom (grows down, RAM is 0x10000..0x1FFFFF)
+
+
+def stars_blob():
+    """64 deterministic star records: x, y, signed speed, base hue."""
+    import random
+    rnd = random.Random(20251215)
+    blob = []
+    for i in range(ST_COUNT):
+        x = rnd.randrange(256)
+        y = rnd.randrange(255)
+        sp = rnd.choice([1, 2, 3, 4, -1, -2, -3, -4])
+        hue = 32 + (i * 24) // ST_COUNT  # rainbow 32..55
+        for v in (x, y, sp & 0xFFFFFFFF, hue):
+            blob += [(v >> 24) & 0xFF, (v >> 16) & 0xFF,
+                     (v >> 8) & 0xFF, v & 0xFF]
+    return blob
+
+
+def program_stars():
+    a = Asm()
+    a.comment("stars: 64 stars drift across the screen with wrap-around, drawn")
+    a.comment("one pixel at a time by a real CALL/RET subroutine. The frame loop")
+    a.comment("streams the active star into fixed RAM cells with four self-modified")
+    a.comment("load immediates, then: erase the star at its old position (MUL $255")
+    a.comment("for the VRAM pitch), advance x by the signed speed, wrap it into")
+    a.comment("0..255 with JN/CMP/JNC, draw at the new position. Every 256 frames")
+    a.comment("the speed of every star is multiplied by 0xFFFFFFFF (MUL wrap flip)")
+    a.comment("and the hue cycles (XOR with t >> 4). No HALT - runs forever.")
+    a.comment("RAM cells: 0x10340+ x/y/speed/hue of the active star, 0x10350 zero,")
+    a.comment("0x10354 t, 0x10358 dir, 0x1035C hue shift, 0x10360 scratch,")
+    a.comment("0x10364 counter, 0x10368 address scratch, 0x1036C initial r15")
+    a.emit("MOV_IMM", 0, ST_ZERO, cmt="constant-zero cell")
+    a.emit("MOV_IMM", 0, ST_T)
+    a.emit("MOV_IMM", 1, ST_DIR)
+    a.emit("MOV_IMM", ST_STACK, ST_SPC, cmt="r15 cannot take an immediate directly:")
+    a.emit("MOV_M2R", ST_SPC, 15, cmt="load the stack pointer through a RAM cell")
+    a.label("st_frame")
+    for k in range(4):  # star record cursor: one immediate per record field
+        a.emit("MOV_IMM", ST_TABLE + 4 * k, f"sl{k}+1",
+               cmt=f"reset the star stream (field {k})")
+    a.emit("MOV_IMM", ST_TABLE, "st_wb+5", cmt="reset the x write-back cursor")
+    a.emit("ADD_IMM", 1, ST_T)
+    a.emit("MOV_M2M", ST_T, ST_SCR)
+    a.emit("AND_IMM", 0xFF, ST_SCR)
+    a.emit("CMP_IMM", 0, ST_SCR, cmt="t % 256 == 0 ?")
+    a.emit("JNZ", "st_nodir")
+    a.emit("MUL_IMM", 0xFFFFFFFF, ST_DIR, cmt="dir *= -1 (MUL wraps): warp time")
+    a.label("st_nodir")
+    a.emit("MOV_M2M", ST_T, ST_SHIFT, cmt="hue rotation = (t >> 4) & 0x1F")
+    a.emit("SHR_IMM", 4, ST_SHIFT)
+    a.emit("AND_IMM", 0x1F, ST_SHIFT)
+    a.emit("MOV_IMM", ST_COUNT, ST_CNT)
+    a.label("st_star")
+    a.label("sl0")
+    a.emit("MOV_M2M", ST_TABLE, ST_X, cmt="load the active star from its record")
+    a.label("sl1")
+    a.emit("MOV_M2M", ST_TABLE + 4, ST_Y)
+    a.label("sl2")
+    a.emit("MOV_M2M", ST_TABLE + 8, ST_SP)
+    a.label("sl3")
+    a.emit("MOV_M2M", ST_TABLE + 12, ST_COL)
+    a.emit("XOR_M2M", ST_SHIFT, ST_COL, cmt="shimmer (stays inside 32..55)")
+    a.emit("MUL_M2M", ST_DIR, ST_SP, cmt="apply the global direction to the speed")
+    a.emit("CALL", "st_star_draw")
+    a.label("st_wb")
+    a.emit("MOV_M2M", ST_X, ST_TABLE,
+           cmt="write the advanced x back into this star's record;")
+    a.emit("ADD_IMM", 16, "st_wb+5", cmt="its destination immediate tracks the cursor")
+    for k in range(4):
+        a.emit("ADD_IMM", 16, f"sl{k}+1", cmt="advance the stream to the next star")
+    a.emit("SUB_IMM", 1, ST_CNT)
+    a.emit("JNZ", "st_star")
+    a.emit("INT_")
+    a.emit("JMP", "st_frame", cmt="endless frame loop (no HALT)")
+    a.comment("--- subroutine: erase at (x, y), wrap-advance x, draw at (x, y) ---")
+    a.label("st_star_draw")
+    a.emit("MOV_M2M", ST_Y, ST_ACC, cmt="address of the current pixel =")
+    a.emit("MUL_IMM", 255, ST_ACC, cmt="VRAM + 255*y + x (MUL does the pitch)")
+    a.emit("ADD_IMM", VRAM, ST_ACC)
+    a.emit("ADD_M2M", ST_X, ST_ACC)
+    a.emit("MOV_M2M", ST_ACC, "st_erase+5", cmt="seed the erase store destination")
+    a.label("st_erase")
+    a.emit("MOV8_M2M", ST_ZERO, 0, cmt="erase the old pixel")
+    a.emit("ADD_M2M", ST_SP, ST_X, cmt="x += signed speed")
+    a.emit("JN", "st_wpos", cmt="negative -> wrap up by 256")
+    a.emit("CMP_IMM", 255, ST_X, cmt="x > 255 (unsigned) ?")
+    a.emit("JNC", "st_wneg", cmt="wrap down by 256")
+    a.emit("JMP", "st_wend")
+    a.label("st_wpos")
+    a.emit("ADD_IMM", 256, ST_X)
+    a.emit("JMP", "st_wend")
+    a.label("st_wneg")
+    a.emit("SUB_IMM", 256, ST_X)
+    a.label("st_wend")
+    a.comment("--- build the new pixel address directly inside the store immediate ---")
+    a.emit("MOV_M2M", ST_Y, "st_draw+5", cmt="immediate := y")
+    a.emit("MUL_IMM", 255, "st_draw+5", cmt="* 255 (self-modified multiply!)")
+    a.emit("ADD_IMM", VRAM, "st_draw+5")
+    a.emit("ADD_M2M", ST_X, "st_draw+5", cmt="+ new x")
+    a.label("st_draw")
+    a.emit("MOV8_M2M", ST_COL + 3, 0, cmt="draw the pixel")
+    a.emit("RET_")
+    return a
+
+
 PLASMA_A = 0x3000   # wave table walked per pixel   (512 bytes, period 256)
 PLASMA_B = 0x3200   # wave table walked per row     (1024 bytes, period 256)
-PLASMA_FRAMES = 36
 
 
 def plasma_tables():
@@ -498,11 +772,13 @@ def program_plasma():
     a.comment("there is no pointer dereference in this ISA, so both wave loads take")
     a.comment("their address as a patchable immediate that auto-increments")
     a.comment("the +x+y fold spreads the two waves over the whole VGA hue range")
-    a.comment("RAM cells: 0x10000 rows, 0x10004 cols, 0x10008 frames,")
+    a.comment("Endless: the frame counter runs 0..255 forever (AND $0xFF wraps it")
+    a.comment("at the tables' period 256), the frame loop never uses HALT.")
+    a.comment("RAM cells: 0x10000 rows, 0x10004 cols, 0x10008 frame (mod 256),")
     a.comment("0x1000C pointer A, 0x10010 pointer B, 0x10014 VRAM row address,")
     a.comment("0x1001C y and 0x10020 x are byte cells: MOV8/ADD8 only touch the")
     a.comment("addressed byte, so a byte counter must never share a cell with ADD/SUB")
-    a.emit("MOV_IMM", PLASMA_FRAMES, 0x10008)
+    a.emit("MOV_IMM", 0, 0x10008, cmt="frame = 0, free-running mod 256")
     a.label("p_frame")
     a.emit("MOV_IMM", PLASMA_A, 0x1000C)
     a.emit("ADD_M2M", 0x10008, 0x1000C, cmt="ptrA = waveA + frame")
@@ -538,9 +814,9 @@ def program_plasma():
     a.emit("SUB_IMM", 1, 0x10000)
     a.emit("JNZ", "p_row")
     a.emit("INT_")
-    a.emit("SUB_IMM", 1, 0x10008)
-    a.emit("JNZ", "p_frame")
-    a.emit("HALT_")
+    a.emit("ADD_IMM", 1, 0x10008, cmt="frame += 1")
+    a.emit("AND_IMM", 0xFF, 0x10008, cmt="wrap at 256 = both tables' period")
+    a.emit("JMP", "p_frame", cmt="endless frame loop (no HALT)")
     return a
 
 
@@ -678,9 +954,11 @@ def main():
         ("stripes", program_stripes(), None, None, 0, None),
         ("bouncy", program_bouncy(), None, None, 16, "animated"),
         ("hello", program_hello(), FONT_ADDR, font_blob(), 150, "animated"),
-        ("plasma", program_plasma(), PLASMA_A, plasma_tables(), 25, "animated"),
+        ("plasma", program_plasma(), PLASMA_A, plasma_tables(), 25, "animated, endless"),
         ("balls", program_balls(), None, None, 16, "animated"),
         ("wave", program_wave(), WAVE_TABLE, wave_blob(), 33, "animated"),
+        ("swirl", program_swirl(), None, None, 33, "animated, endless"),
+        ("stars", program_stars(), ST_TABLE, stars_blob(), 33, "animated, endless"),
     ]
     out = []
     out.append("""/* GENERATED FILE - DO NOT EDIT BY HAND
@@ -717,6 +995,12 @@ def main():
 /* jumps */
 #define JMP(target)               0x10, U32BE(target),
 #define JNZ(target)               0x11, U32BE(target),
+#define JZ(target)                0x12, U32BE(target),
+#define JC(target)                0x13, U32BE(target),
+#define JNC(target)               0x14, U32BE(target),
+#define JN(target)                0x15, U32BE(target),
+#define JL(target)                0x16, U32BE(target),
+#define JGE(target)               0x17, U32BE(target),
 
 /* ADD / ADD8 */
 #define ADD_IMM(imm, dst)         0x30, U32BE(imm), U32BE(dst),
@@ -742,7 +1026,55 @@ def main():
 #define SUB8_M2R(src, r)          0x48, U32BE(src), (uint8_t)(r),
 #define SUB8_R2R(src, dst)        0x49, (uint8_t)(src), (uint8_t)(dst),
 
+/* CMP: sets flags for (dst - src), never writes anything back */
+#define CMP_IMM(imm, dst)         0x50, U32BE(imm), U32BE(dst),
+#define CMP_M2M(src, dst)         0x51, U32BE(src), U32BE(dst),
+#define CMP_R2M(r, dst)           0x52, (uint8_t)(r), U32BE(dst),
+#define CMP_M2R(src, r)           0x53, U32BE(src), (uint8_t)(r),
+#define CMP_R2R(src, dst)         0x54, (uint8_t)(src), (uint8_t)(dst),
+
+/* bitwise logic: flags = Z/N of the result */
+#define AND_IMM(imm, dst)         0x60, U32BE(imm), U32BE(dst),
+#define AND_M2M(src, dst)         0x61, U32BE(src), U32BE(dst),
+#define AND_R2M(r, dst)           0x62, (uint8_t)(r), U32BE(dst),
+#define AND_M2R(src, r)           0x63, U32BE(src), (uint8_t)(r),
+#define AND_R2R(src, dst)         0x64, (uint8_t)(src), (uint8_t)(dst),
+#define OR_IMM(imm, dst)          0x70, U32BE(imm), U32BE(dst),
+#define OR_M2M(src, dst)          0x71, U32BE(src), U32BE(dst),
+#define OR_R2M(r, dst)            0x72, (uint8_t)(r), U32BE(dst),
+#define OR_M2R(src, r)            0x73, U32BE(src), (uint8_t)(r),
+#define OR_R2R(src, dst)          0x74, (uint8_t)(src), (uint8_t)(dst),
+#define XOR_IMM(imm, dst)         0x80, U32BE(imm), U32BE(dst),
+#define XOR_M2M(src, dst)         0x81, U32BE(src), U32BE(dst),
+#define XOR_R2M(r, dst)           0x82, (uint8_t)(r), U32BE(dst),
+#define XOR_M2R(src, r)           0x83, U32BE(src), (uint8_t)(r),
+#define XOR_R2R(src, dst)         0x84, (uint8_t)(src), (uint8_t)(dst),
+/* NOT imm, dst clears every bit set in imm (dst &= ~imm); same for src forms */
+#define NOT_IMM(imm, dst)         0x90, U32BE(imm), U32BE(dst),
+#define NOT_M2M(src, dst)         0x91, U32BE(src), U32BE(dst),
+#define NOT_R2M(r, dst)           0x92, (uint8_t)(r), U32BE(dst),
+#define NOT_M2R(src, r)           0x93, U32BE(src), (uint8_t)(r),
+#define NOT_R2R(src, dst)         0x94, (uint8_t)(src), (uint8_t)(dst),
+
+/* shifts: count = imm8 & 0x1F, logical (SHL fills zeros, SHR fills zeros) */
+#define SHL_IMM(imm, dst)         0xA0, (uint8_t)(imm), U32BE(dst),
+#define SHL_R(imm, r)             0xA1, (uint8_t)(imm), (uint8_t)(r),
+#define SHR_IMM(imm, dst)         0xA2, (uint8_t)(imm), U32BE(dst),
+#define SHR_R(imm, r)             0xA3, (uint8_t)(imm), (uint8_t)(r),
+
+/* MUL: low 32 bit product; C/V set when the full 64 bit product != low half */
+#define MUL_IMM(imm, dst)         0xB0, U32BE(imm), U32BE(dst),
+#define MUL_M2M(src, dst)         0xB1, U32BE(src), U32BE(dst),
+#define MUL_R2M(r, dst)           0xB2, (uint8_t)(r), U32BE(dst),
+#define MUL_M2R(src, r)           0xB3, U32BE(src), (uint8_t)(r),
+
+/* CALL pushes the return address (pc after CALL) at [r15] -= 4, RET pops it.
+ * r15 must be initialized by the program, the stack grows down through RAM. */
+#define CALL(target)              0xC0, U32BE(target),
+#define RET_ 0xC1,
+
 #define INT_  0xE0,
+#define INT8(num) 0xE1, (uint8_t)(num),
 #define HALT_ 0xF0,
 
 typedef struct {
